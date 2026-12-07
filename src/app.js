@@ -239,7 +239,7 @@ function renderContentHint() {
 function setContent(v, { silent } = {}) {
   S.content = v;
   $$('#segContent button').forEach((b) => b.classList.toggle('active', b.dataset.v === v));
-  show('#threadList', v === 'thread');
+  show('#threadPicker', v === 'thread');
   show('#snippetList', v === 'selection');
   if (!silent) { renderContentHint(); updateSubmit(); }
   updatePreviewDim();
@@ -899,6 +899,12 @@ function wireUi() {
     const i = +cb.dataset.i;
     if (cb.checked) S.threadSel.add(i); else S.threadSel.delete(i);
     updatePreviewDim(); updateSubmit();
+  });
+  $('#btnDeselectThread').addEventListener('click', () => {
+    S.threadSel.clear();
+    renderThreadList();
+    updatePreviewDim();
+    updateSubmit();
   });
   $('#snippetList').addEventListener('click', (e) => { const b = e.target.closest('[data-remove]'); if (b) removeSnippet(+b.dataset.remove); });
   $('#btnComposeSel').addEventListener('click', captureComposeSelection);
