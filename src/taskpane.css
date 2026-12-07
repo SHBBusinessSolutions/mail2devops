@@ -167,6 +167,8 @@ select:disabled, input:disabled { color: var(--fg3); background-color: var(--bg-
 ::highlight(m2d-snippet) { background-color: var(--hl); }
 .loading, .empty { padding: 24px 12px; color: #616161; text-align: center; font-size: 13px; }
 
+.thread-picker { display: flex; flex-direction: column; gap: 4px; }
+.thread-actions { display: flex; justify-content: flex-end; }
 .thread-list, .snippet-list { display: flex; flex-direction: column; margin: 0 -8px; }
 .thread-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: var(--radius); cursor: pointer; }
 .thread-item:hover { background: var(--hover); }
