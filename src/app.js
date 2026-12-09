@@ -33,6 +33,7 @@ const S = {
   xfRows: [], // {id, ref, value, touched} – „Weitere Felder“ beim neuen Item
   xfScope: null,
   xfError: '',
+  xfReady: false,
   content: 'full',
   threadSel: new Set(),
   snippets: [],
@@ -418,15 +419,22 @@ function defaultFor(f) {
   return f.type === 'boolean' ? v.toLowerCase() : f.type === 'dateTime' ? v.slice(0, 10) : v;
 }
 
+// Eingegebene Werte je Org|Projekt merken, damit ein Typwechsel hin und zurück nichts verliert.
+let xfDrafts = new Map();
+
 async function loadTypeFields() {
   const seq = ++fieldsSeq;
   const scope = S.org && `${S.org.id}|${S.project}`;
-  const prev = scope === S.xfScope ? new Map(S.xfRows.filter((r) => r.ref && r.value !== '').map((r) => [r.ref, r.value])) : new Map();
+  if (scope !== S.xfScope) xfDrafts = new Map();
+  for (const r of S.xfRows) if (r.ref && r.touched) xfDrafts.set(r.ref, r.value);
+  const prevRefs = scope === S.xfScope ? S.xfRows.filter((r) => r.ref).map((r) => r.ref) : [];
   S.xfScope = scope;
   S.typeFields = [];
   S.xfRows = [];
   S.xfError = '';
+  S.xfReady = false;
   renderExtraFields();
+  updateSubmit();
   if (!S.client || !S.project || !S.newType) return;
   let fields;
   try {
@@ -436,17 +444,20 @@ async function loadTypeFields() {
     console.warn(e);
     S.xfError = 'Felder konnten nicht geladen werden: ' + e.message;
     renderExtraFields();
+    updateSubmit();
     return;
   }
   if (seq !== fieldsSeq) return;
   S.typeFields = fields;
+  S.xfReady = true;
   const remembered = (S.prefs.extraFields || {})[prefKey()] || [];
-  const refs = [...fields.filter(isLocked).map((f) => f.ref), ...remembered, ...prev.keys()];
+  const refs = [...fields.filter(isLocked).map((f) => f.ref), ...remembered, ...prevRefs];
   for (const ref of new Set(refs)) {
     const f = fieldByRef(ref);
     if (!f) continue;
-    const keep = prev.has(ref) && (!f.allowedValues.length || f.allowedValues.map(String).includes(String(prev.get(ref))));
-    S.xfRows.push({ id: ++xfSeq, ref, value: keep ? prev.get(ref) : defaultFor(f), touched: keep });
+    const d = xfDrafts.get(ref);
+    const keep = xfDrafts.has(ref) && (!f.allowedValues.length || d === '' || f.allowedValues.map(String).includes(String(d)));
+    S.xfRows.push({ id: ++xfSeq, ref, value: keep ? d : defaultFor(f), touched: keep });
   }
   renderExtraFields();
   updateSubmit();
@@ -504,8 +515,9 @@ function ensurePaths(group) {
   if (pathCache.has(key)) return;
   const p = S.client.getClassificationPaths(S.project, group);
   pathCache.set(key, p);
-  p.then((list) => { pathCache.set(key, list); if (key === `${S.org.id}|${S.project}|${group}`) renderExtraFields(); })
-    .catch((e) => { console.warn(e); pathCache.set(key, []); renderExtraFields(); });
+  const refresh = () => { if (S.org && key === `${S.org.id}|${S.project}|${group}`) { renderExtraFields(); updateSubmit(); } };
+  p.then((list) => { pathCache.set(key, list); refresh(); })
+    .catch((e) => { console.warn(e); pathCache.set(key, []); refresh(); });
 }
 
 /** @returns {{values?: Object, error?: string}} */
@@ -674,6 +686,8 @@ function validate() {
     if (!$('#newTitle').value.trim()) return 'Bitte einen Titel eingeben.';
     const parent = $('#newParent').value.trim().replace(/^#/, '');
     if (parent && !/^\d+$/.test(parent)) return 'Übergeordnete ID muss eine Zahl sein.';
+    if (S.xfError) return S.xfError;
+    if (!S.xfReady) return 'Felder werden geladen …';
     const xf = collectExtraFields();
     if (xf.error) return xf.error;
   }
@@ -832,7 +846,7 @@ async function submit() {
       if (!wi.project) wi.project = S.project;
       created = true;
       S.prefs.lastType = { ...(S.prefs.lastType || {}), [S.project]: S.newType };
-      S.prefs.extraFields = { ...(S.prefs.extraFields || {}), [prefKey()]: Object.keys(fields.extraFields) };
+      S.prefs.extraFields = { ...(S.prefs.extraFields || {}), [prefKey()]: [...new Set(S.xfRows.map((r) => r.ref).filter(Boolean))] };
       S.prefs.defaultTags = fields.tags;
       persistPrefs();
     }
