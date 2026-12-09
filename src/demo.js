@@ -87,6 +87,7 @@ export const demoMail = {
   getComposeSelection: async () => '<div>Markierter Text aus dem Editor (Demo)</div>',
   onItemChanged: () => {},
   userEmail: () => 'sie@muster.ch',
+  needsBrowserWindow: () => false,
 };
 
 /* ------------------------------------------------------------ Mock-ADO */
@@ -120,6 +121,29 @@ export class MockAdoClient {
   async testConnection() { await wait(200); return { count: PROJECTS.length }; }
   async getProjects() { await wait(250); return PROJECTS.map(({ id, name }) => ({ id, name })); }
   async getWorkItemTypes(project) { await wait(120); return (PROJECTS.find((p) => p.name === project) || PROJECTS[0]).types; }
+  async getTypeFields(project, type) {
+    await wait(150);
+    const f = (ref, name, t, extra = {}) => ({ ref, name, type: t, required: false, defaultValue: null, allowedValues: [], helpText: '', ...extra });
+    const list = [
+      f('System.AssignedTo', 'Assigned To', 'identity'),
+      f('System.AreaPath', 'Area Path', 'treePath'),
+      f('System.IterationPath', 'Iteration Path', 'treePath'),
+      f('System.State', 'State', 'string', { allowedValues: ['New', 'Approved', 'Committed', 'Done'] }),
+      f('Microsoft.VSTS.Common.Priority', 'Priority', 'integer', { allowedValues: ['1', '2', '3', '4'], defaultValue: '2' }),
+      f('Microsoft.VSTS.Scheduling.Effort', 'Effort', 'double'),
+      f('Microsoft.VSTS.Scheduling.DueDate', 'Due Date', 'dateTime'),
+      f('Custom.Kundenname', 'Kundenname', 'string', { helpText: 'Custom-Feld aus dem Prozess-Template' }),
+      f('Custom.OP', 'OP', 'string', { helpText: 'Offerten-/Projektnummer' }),
+      f('Custom.Abrechenbar', 'Abrechenbar', 'boolean'),
+    ];
+    if (/bug/i.test(type)) list.push(f('Microsoft.VSTS.Common.Severity', 'Severity', 'string', { required: true, allowedValues: ['1 - Critical', '2 - High', '3 - Medium', '4 - Low'] }));
+    return list.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  }
+  async getClassificationPaths(project, group = 'Iterations') {
+    await wait(120);
+    if (group === 'Areas') return [project, `${project}\\Frontend`, `${project}\\Backend`].map((path) => ({ path, current: false }));
+    return [{ path: project, current: false }, ...[49, 50, 51].map((n) => ({ path: `${project}\\Sprint ${n}`, current: n === 50 }))];
+  }
   async queryWorkItems(project, { mode = 'recent', text = '' } = {}) {
     await wait(250);
     const t = text.toLowerCase();
@@ -134,9 +158,9 @@ export class MockAdoClient {
     if (!i) throw new AdoError(`Nicht gefunden: TF401232: Work Item ${id} existiert nicht oder Sie haben keine Berechtigung.`, 404);
     return strip(i);
   }
-  async createWorkItem(project, type, { title, descriptionHtml, tags, assignedTo, parentId } = {}) {
+  async createWorkItem(project, type, { title, descriptionHtml, tags, assignedTo, parentId, extraFields = {} } = {}) {
     await wait(400);
-    const wi = { id: ++nextId, title, type, state: 'New', assignedTo: assignedTo ? 'Sie' : '', project, comments: [], attachments: [], descriptionHtml, tags, parentId };
+    const wi = { id: ++nextId, title, type, state: extraFields['System.State'] || 'New', assignedTo: extraFields['System.AssignedTo'] || (assignedTo ? 'Sie' : ''), project, comments: [], attachments: [], descriptionHtml, tags, parentId, extraFields };
     ITEMS.unshift(wi);
     console.info('[Demo] Work Item erstellt', wi);
     return strip(wi);

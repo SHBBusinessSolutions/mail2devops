@@ -13,6 +13,15 @@ export class AdoError extends Error {
 
 const FIELDS = ['System.Id', 'System.Title', 'System.WorkItemType', 'System.State', 'System.AssignedTo', 'System.TeamProject'];
 
+// Felder, die das Formular selbst setzt oder die beim Anlegen keinen Sinn ergeben
+export const EXCLUDED_FIELDS = new Set([
+  'System.Id', 'System.Rev', 'System.Title', 'System.Description', 'Microsoft.VSTS.TCM.ReproSteps', 'System.Tags',
+  'System.WorkItemType', 'System.TeamProject', 'System.History', 'System.Reason', 'System.Parent',
+  'System.AreaId', 'System.IterationId', 'System.NodeName', 'System.AuthorizedAs', 'System.AuthorizedDate',
+  'System.CreatedBy', 'System.CreatedDate', 'System.ChangedBy', 'System.ChangedDate', 'System.RevisedDate',
+  'System.Watermark', 'System.CommentCount', 'System.BoardColumn', 'System.BoardColumnDone', 'System.BoardLane',
+]);
+
 const TYPE_COLORS = {
   'product backlog item': '#009CCC', 'user story': '#009CCC', requirement: '#009CCC', issue: '#B4009E',
   task: '#F2CB1D', bug: '#CC293D', feature: '#773B93', epic: '#FF7B00', impediment: '#B4009E', 'test case': '#004B50',
@@ -111,6 +120,50 @@ export class AdoClient {
     return (t.value || []).filter((x) => !x.isDisabled).map((x) => x.name);
   }
 
+  /**
+   * Alle beim Anlegen setzbaren Felder eines Typs – inkl. eigener/Custom-Felder aus dem Prozess-Template.
+   * @returns {Promise<Array<{ref, name, type, required, defaultValue, allowedValues, helpText}>>}
+   */
+  async getTypeFields(project, type) {
+    const p = encodeURIComponent(project);
+    const [typeFields, defs] = await Promise.all([
+      this.request(`/${p}/_apis/wit/workitemtypes/${encodeURIComponent(type)}/fields`, { query: { $expand: 'allowedValues' } }),
+      this.request(`/${p}/_apis/wit/fields`).catch((e) => { if (e.status === 401) throw e; return { value: [] }; }),
+    ]);
+    const meta = new Map((defs.value || []).map((f) => [f.referenceName, f]));
+    return (typeFields.value || [])
+      .map((f) => {
+        const m = meta.get(f.referenceName) || {};
+        return {
+          ref: f.referenceName,
+          name: f.name || m.name || f.referenceName,
+          type: m.isIdentity ? 'identity' : String(m.type || 'string').replace(/^picklist/i, '').replace(/^./, (c) => c.toLowerCase()),
+          readOnly: !!m.readOnly,
+          required: !!f.alwaysRequired,
+          defaultValue: f.defaultValue ?? null,
+          allowedValues: (f.allowedValues || []).map(String),
+          helpText: f.helpText || m.description || '',
+        };
+      })
+      .filter((f) => !f.readOnly && !EXCLUDED_FIELDS.has(f.ref) && !f.ref.startsWith('WEF_') && !['history', 'guid'].includes(f.type))
+      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  }
+
+  /** Iterations- bzw. Bereichspfade eines Projekts als flache Liste. */
+  async getClassificationPaths(project, group = 'Iterations') {
+    const root = await this.request(`/${encodeURIComponent(project)}/_apis/wit/classificationnodes/${group}`, { query: { $depth: 20 } });
+    const now = Date.now();
+    const out = [];
+    const walk = (n, path) => {
+      const a = n.attributes || {};
+      const current = !!(a.startDate && a.finishDate && Date.parse(a.startDate) <= now && now <= Date.parse(a.finishDate) + 86400000);
+      out.push({ path, current });
+      for (const c of n.children || []) walk(c, `${path}\\${c.name}`);
+    };
+    walk(root, root.name || project);
+    return out;
+  }
+
   async queryWorkItems(project, { mode = 'recent', text = '' } = {}) {
     const conds = ['[System.TeamProject] = @project', "[System.State] <> 'Removed'"];
     if (mode === 'mine') conds.push('[System.AssignedTo] = @Me');
@@ -132,14 +185,15 @@ export class AdoClient {
     return mapWi(await this.request(`/_apis/wit/workitems/${id}`, { query: { fields: FIELDS.join(',') } }));
   }
 
-  async createWorkItem(project, type, { title, descriptionHtml, tags, assignedTo, parentId } = {}) {
+  async createWorkItem(project, type, { title, descriptionHtml, tags, assignedTo, parentId, extraFields = {} } = {}) {
     const ops = [{ op: 'add', path: '/fields/System.Title', value: title }];
     if (descriptionHtml) {
       const field = /^bug$/i.test(type) ? 'Microsoft.VSTS.TCM.ReproSteps' : 'System.Description';
       ops.push({ op: 'add', path: `/fields/${field}`, value: descriptionHtml });
     }
     if (tags) ops.push({ op: 'add', path: '/fields/System.Tags', value: tags });
-    if (assignedTo) ops.push({ op: 'add', path: '/fields/System.AssignedTo', value: assignedTo });
+    if (assignedTo && !('System.AssignedTo' in extraFields)) ops.push({ op: 'add', path: '/fields/System.AssignedTo', value: assignedTo });
+    for (const [ref, value] of Object.entries(extraFields)) ops.push({ op: 'add', path: `/fields/${ref}`, value });
     if (parentId) {
       ops.push({ op: 'add', path: '/relations/-', value: { rel: 'System.LinkTypes.Hierarchy-Reverse', url: `${this.base}/_apis/wit/workItems/${parentId}` } });
     }
