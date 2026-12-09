@@ -16,7 +16,8 @@ Läuft in **neuem Outlook für Windows, klassischem Outlook (Windows/Mac) und Ou
 | **Bilder** | Eingebettete Bilder (cid:) werden als DevOps-Anhang hochgeladen und im Kommentar angezeigt |
 | **Anhänge** | E-Mail-Anhänge und optional die Original-E-Mail als `.eml` ans Work Item hängen |
 | **Neues Item** | Titel aus Betreff (ohne AW:/RE:/WG:), Tags, übergeordnetes Item, „mir zuweisen“, Inhalt in Diskussion und/oder Beschreibung (bei Bugs: Repro Steps) |
-| **Komfort** | Work-Item-ID im Betreff (`#4711`, `AB#4711`) wird erkannt · Verläufe merken sich ihr Item · Task Pane anheftbar (wechselt mit der Auswahl) · Dark Mode |
+| **Weitere Felder** | Mit **＋ Feld hinzufügen** beliebige Felder des gewählten Typs setzen – je Projekt und Typ live aus DevOps gelesen, inkl. Custom-Felder des Prozess-Templates (z. B. Kundenname, OP). Auswahllisten, Iteration/Area als Pfad-Auswahl (aktuelle Iteration vorbelegt), Zahl/Datum/Ja-Nein. Pflichtfelder ohne Standardwert erscheinen automatisch; die gewählten Felder werden je Projekt + Typ gemerkt |
+| **Komfort** | Work-Item-ID im Betreff (`#4711`, `AB#4711`) wird erkannt · Verläufe merken sich ihr Item · Task Pane anheftbar (wechselt mit der Auswahl) · Dark Mode · Links öffnen in Outlook Classic im Standardbrowser |
 
 ## Bestehende Lösungen (Recherche 18.11.2026)
 

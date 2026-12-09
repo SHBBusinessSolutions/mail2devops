@@ -122,6 +122,19 @@ select:disabled, input:disabled { color: var(--fg3); background-color: var(--bg-
 .chip.active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-fg); font-weight: 600; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 
+/* Weitere Felder (dynamisch je Typ) */
+.extra-fields { display: flex; flex-direction: column; gap: 6px; }
+.extra-fields .lbl { margin-top: 0; }
+.xf-list { display: flex; flex-direction: column; gap: 8px; }
+.xf-list:empty { display: none; }
+.xf-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 28px; gap: 6px; align-items: start; }
+.xf-row .icon-btn { width: 28px; height: 32px; font-size: 13px; color: var(--fg3); }
+.xf-row .icon-btn:disabled { visibility: hidden; }
+.xf-row textarea { min-height: 32px; }
+.xf-row input[type=number], .xf-row input[type=date] { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--stroke); border-bottom-color: var(--stroke-accessible); border-radius: var(--radius); min-height: 32px; padding: 5px 10px; width: 100%; min-width: 0; }
+.xf-row.req select[data-xf-field] { font-weight: 600; }
+@media (max-width: 340px) { .xf-row { grid-template-columns: minmax(0, 1fr) 28px; } .xf-row > :nth-child(2) { grid-column: 1; grid-row: 2; } }
+
 /* --------------------------------------------------------- Work-Item-Suche */
 .search { display: flex; align-items: center; border: 1px solid var(--stroke); border-bottom-color: var(--stroke-accessible); border-radius: var(--radius); background: var(--bg); padding-left: 8px; }
 .search:focus-within { border-bottom: 2px solid var(--brand); }

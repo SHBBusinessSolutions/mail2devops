@@ -29,6 +29,10 @@ const S = {
   selectedItem: null,
   types: [],
   newType: null,
+  typeFields: [],
+  xfRows: [], // {id, ref, value, touched} – „Weitere Felder“ beim neuen Item
+  xfScope: null,
+  xfError: '',
   content: 'full',
   threadSel: new Set(),
   snippets: [],
@@ -382,12 +386,167 @@ async function loadTypes() {
     S.newType = S.types.includes(last) ? last : S.types[0] || null;
   } catch (e) { console.warn(e); S.types = []; }
   renderTypes(); updateSubmit();
+  loadTypeFields();
 }
 
 function renderTypes() {
   $('#typeChips').innerHTML = S.types.length
     ? S.types.map((t) => `<button type="button" class="chip ${t === S.newType ? 'active' : ''}" data-type="${esc(t)}"><span class="dot" style="background:${typeColor(t)}"></span>${esc(t)}</button>`).join('')
     : '<span class="hint">Typen werden geladen …</span>';
+}
+
+/* ======================================================= Weitere Felder */
+
+// Felder werden je Projekt + Typ aus Azure DevOps gelesen – damit auch eigene/Custom-Felder aus dem Prozess-Template.
+const fieldCache = new Map();
+const pathCache = new Map();
+let xfSeq = 0;
+let fieldsSeq = 0;
+
+function cached(map, key, fn) {
+  if (!map.has(key)) map.set(key, fn().catch((e) => { map.delete(key); throw e; }));
+  return map.get(key);
+}
+const fieldByRef = (ref) => S.typeFields.find((f) => f.ref === ref);
+const isLocked = (f) => !!(f && f.required && f.defaultValue == null);
+const pathGroup = (f) => (f.ref === 'System.IterationPath' ? 'Iterations' : f.ref === 'System.AreaPath' ? 'Areas' : null);
+const prefKey = () => `${S.project}|${S.newType}`;
+
+function defaultFor(f) {
+  if (f.defaultValue == null || /^@/.test(String(f.defaultValue))) return '';
+  const v = String(f.defaultValue);
+  return f.type === 'boolean' ? v.toLowerCase() : f.type === 'dateTime' ? v.slice(0, 10) : v;
+}
+
+async function loadTypeFields() {
+  const seq = ++fieldsSeq;
+  const scope = S.org && `${S.org.id}|${S.project}`;
+  const prev = scope === S.xfScope ? new Map(S.xfRows.filter((r) => r.ref && r.value !== '').map((r) => [r.ref, r.value])) : new Map();
+  S.xfScope = scope;
+  S.typeFields = [];
+  S.xfRows = [];
+  S.xfError = '';
+  renderExtraFields();
+  if (!S.client || !S.project || !S.newType) return;
+  let fields;
+  try {
+    fields = await cached(fieldCache, `${S.org.id}|${S.project}|${S.newType}`, () => S.client.getTypeFields(S.project, S.newType));
+  } catch (e) {
+    if (seq !== fieldsSeq) return;
+    console.warn(e);
+    S.xfError = 'Felder konnten nicht geladen werden: ' + e.message;
+    renderExtraFields();
+    return;
+  }
+  if (seq !== fieldsSeq) return;
+  S.typeFields = fields;
+  const remembered = (S.prefs.extraFields || {})[prefKey()] || [];
+  const refs = [...fields.filter(isLocked).map((f) => f.ref), ...remembered, ...prev.keys()];
+  for (const ref of new Set(refs)) {
+    const f = fieldByRef(ref);
+    if (f) S.xfRows.push({ id: ++xfSeq, ref, value: prev.has(ref) ? prev.get(ref) : defaultFor(f), touched: prev.has(ref) });
+  }
+  renderExtraFields();
+  updateSubmit();
+}
+
+function renderExtraFields() {
+  const used = new Set(S.xfRows.map((r) => r.ref).filter(Boolean));
+  $('#extraFields').innerHTML = S.xfError
+    ? `<p class="hint">${esc(S.xfError)}</p>`
+    : S.xfRows.map((r) => xfRowHtml(r, used)).join('');
+  $('#btnAddField').disabled = !S.typeFields.length || S.xfRows.length >= S.typeFields.length;
+  for (const r of S.xfRows) {
+    const f = fieldByRef(r.ref);
+    if (f && f.type === 'treePath' && pathGroup(f)) ensurePaths(pathGroup(f));
+  }
+}
+
+function xfRowHtml(r, used) {
+  const f = fieldByRef(r.ref);
+  const locked = isLocked(f);
+  const opts = S.typeFields.map((x) => `<option value="${esc(x.ref)}" ${x.ref === r.ref ? 'selected' : ''} ${used.has(x.ref) && x.ref !== r.ref ? 'disabled' : ''}>${esc(x.name)}${x.required ? ' *' : ''}</option>`).join('');
+  return `<div class="xf-row ${f && f.required ? 'req' : ''}" data-row="${r.id}">
+    <select data-xf-field aria-label="Feld" title="${esc(f ? f.helpText || f.ref : 'Feld wählen')}" ${locked ? 'disabled' : ''}><option value="">Feld wählen …</option>${opts}</select>
+    ${f ? xfValueHtml(f, r) : '<span></span>'}
+    <button type="button" class="icon-btn" data-xf-remove title="${locked ? 'Pflichtfeld' : 'Feld entfernen'}" aria-label="Feld entfernen" ${locked ? 'disabled' : ''}>✕</button>
+  </div>`;
+}
+
+function xfValueHtml(f, r) {
+  const a = `data-xf-value aria-label="${esc(f.name)}" title="${esc(f.helpText || f.name)}"`;
+  const group = f.type === 'treePath' && pathGroup(f);
+  if (group) {
+    const paths = pathCache.get(`${S.org.id}|${S.project}|${group}`);
+    if (!Array.isArray(paths)) return `<select ${a} disabled><option>wird geladen …</option></select>`;
+    if (!r.value && !r.touched) r.value = (paths.find((p) => p.current) || {}).path || '';
+  }
+  const v = r.value ?? '';
+  const select = (items) => `<select ${a}><option value=""></option>${items.map(([val, label]) => `<option value="${esc(val)}" ${val === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+  if (group) {
+    const paths = pathCache.get(`${S.org.id}|${S.project}|${group}`);
+    const items = paths.map((p) => [p.path, p.path + (p.current ? ' (aktuell)' : '')]);
+    if (v && !paths.some((p) => p.path === v)) items.push([v, v]);
+    return select(items);
+  }
+  if (f.allowedValues.length) return select(f.allowedValues.map((x) => [x, x]));
+  if (f.type === 'boolean') return select([['true', 'Ja'], ['false', 'Nein']]);
+  if (f.type === 'integer' || f.type === 'double') return `<input type="number" ${a} step="${f.type === 'integer' ? 1 : 'any'}" value="${esc(v)}">`;
+  if (f.type === 'dateTime') return `<input type="date" ${a} value="${esc(v)}">`;
+  if (f.type === 'html' || f.type === 'plainText') return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
+  return `<input type="text" ${a} value="${esc(v)}" ${f.type === 'identity' ? 'placeholder="E-Mail oder Name"' : ''}>`;
+}
+
+function ensurePaths(group) {
+  const key = `${S.org.id}|${S.project}|${group}`;
+  if (pathCache.has(key)) return;
+  const p = S.client.getClassificationPaths(S.project, group);
+  pathCache.set(key, p);
+  p.then((list) => { pathCache.set(key, list); if (key === `${S.org.id}|${S.project}|${group}`) renderExtraFields(); })
+    .catch((e) => { console.warn(e); pathCache.set(key, []); renderExtraFields(); });
+}
+
+/** @returns {{values?: Object, error?: string}} */
+function collectExtraFields() {
+  const values = {};
+  for (const r of S.xfRows) {
+    const f = fieldByRef(r.ref);
+    if (!f) continue;
+    const raw = String(r.value ?? '').trim();
+    if (!raw) {
+      if (f.required) return { error: `Pflichtfeld „${f.name}“ ausfüllen.` };
+      continue;
+    }
+    let v = raw;
+    if (f.type === 'integer') {
+      if (!/^-?\d+$/.test(raw)) return { error: `„${f.name}“ muss eine ganze Zahl sein.` };
+      v = parseInt(raw, 10);
+    } else if (f.type === 'double') {
+      v = Number(raw.replace(',', '.'));
+      if (!Number.isFinite(v)) return { error: `„${f.name}“ muss eine Zahl sein.` };
+    } else if (f.type === 'boolean') {
+      v = raw === 'true';
+    } else if (f.type === 'dateTime') {
+      const d = new Date(raw + 'T12:00:00');
+      if (Number.isNaN(d.getTime())) return { error: `„${f.name}“ ist kein gültiges Datum.` };
+      v = d.toISOString();
+    }
+    values[f.ref] = v;
+  }
+  return { values };
+}
+
+function rowOf(el) {
+  const row = el.closest('[data-row]');
+  return row ? S.xfRows.find((r) => r.id === +row.dataset.row) : null;
+}
+
+function addFieldRow() {
+  const r = { id: ++xfSeq, ref: '', value: '', touched: false };
+  S.xfRows.push(r);
+  renderExtraFields();
+  const sel = $(`#extraFields [data-row="${r.id}"] select[data-xf-field]`);
+  if (sel) sel.focus();
 }
 
 /* ============================================================ Work Items */
@@ -512,6 +671,8 @@ function validate() {
     if (!$('#newTitle').value.trim()) return 'Bitte einen Titel eingeben.';
     const parent = $('#newParent').value.trim().replace(/^#/, '');
     if (parent && !/^\d+$/.test(parent)) return 'Übergeordnete ID muss eine Zahl sein.';
+    const xf = collectExtraFields();
+    if (xf.error) return xf.error;
   }
   if (S.content === 'selection' && !S.snippets.length) return 'Noch kein Ausschnitt markiert.';
   if (S.content === 'thread' && !S.threadSel.size) return 'Keine Nachricht des Verlaufs ausgewählt.';
@@ -655,6 +816,7 @@ async function submit() {
         tags: $('#newTags').value.trim(),
         parentId: parent ? +parent : null,
         assignedTo: $('#newAssignMe').checked ? S.mailApi.userEmail() : '',
+        extraFields: collectExtraFields().values || {},
       };
       setStatus(`${S.newType} wird erstellt …`);
       try {
@@ -667,6 +829,7 @@ async function submit() {
       if (!wi.project) wi.project = S.project;
       created = true;
       S.prefs.lastType = { ...(S.prefs.lastType || {}), [S.project]: S.newType };
+      S.prefs.extraFields = { ...(S.prefs.extraFields || {}), [prefKey()]: Object.keys(fields.extraFields) };
       S.prefs.defaultTags = fields.tags;
       persistPrefs();
     }
@@ -889,7 +1052,36 @@ function wireUi() {
 
   $('#typeChips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-type]');
-    if (b) { S.newType = b.dataset.type; renderTypes(); updateSubmit(); }
+    if (b) { S.newType = b.dataset.type; renderTypes(); updateSubmit(); loadTypeFields(); }
+  });
+  $('#btnAddField').addEventListener('click', addFieldRow);
+  $('#extraFields').addEventListener('change', (e) => {
+    const r = rowOf(e.target);
+    if (!r) return;
+    if (e.target.matches('[data-xf-field]')) {
+      const f = fieldByRef(e.target.value);
+      r.ref = f ? f.ref : '';
+      r.value = f ? defaultFor(f) : '';
+      r.touched = false;
+      renderExtraFields();
+      const ctl = $(`#extraFields [data-row="${r.id}"] [data-xf-value]`);
+      if (ctl && !ctl.disabled) ctl.focus();
+    } else if (e.target.matches('[data-xf-value]')) {
+      r.value = e.target.value; r.touched = true;
+    }
+    updateSubmit();
+  });
+  $('#extraFields').addEventListener('input', (e) => {
+    const r = rowOf(e.target);
+    if (r && e.target.matches('[data-xf-value]')) { r.value = e.target.value; r.touched = true; updateSubmit(); }
+  });
+  $('#extraFields').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-xf-remove]');
+    const r = b && rowOf(b);
+    if (!r) return;
+    S.xfRows = S.xfRows.filter((x) => x !== r);
+    renderExtraFields(); updateSubmit();
+    $('#btnAddField').focus();
   });
   ['#newTitle', '#newParent'].forEach((s) => $(s).addEventListener('input', updateSubmit));
 
@@ -923,8 +1115,15 @@ function wireUi() {
   $('#preview').addEventListener('keydown', (e) => { if (e.key === 'Enter' && selectionInPreview()) { e.preventDefault(); captureSelection(); } });
 
   $('#btnSubmit').addEventListener('click', submit);
-  // Links (target="_blank") werden bewusst NICHT abgefangen: Outlook öffnet sie direkt im Standardbrowser.
-  // Office.context.ui.openBrowserWindow würde im neuen Outlook erst ein leeres Outlook-Fenster öffnen.
+  // Links (target="_blank") öffnet Outlook normalerweise direkt im Standardbrowser. Ausnahme Outlook Classic:
+  // dort entstünde ein Outlook-Webfenster, daher openBrowserWindow. Im neuen Outlook bewusst nicht,
+  // weil openBrowserWindow dort erst ein leeres Outlook-Fenster öffnet.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[target="_blank"][href]');
+    if (!a || !S.mailApi.needsBrowserWindow()) return;
+    e.preventDefault();
+    try { S.mailApi.openUrl(a.href); } catch (err) { console.warn(err); window.open(a.href, '_blank', 'noopener'); }
+  });
 }
 
 boot().catch((e) => { console.error(e); setStatus('Start fehlgeschlagen: ' + e.message, 'error'); });

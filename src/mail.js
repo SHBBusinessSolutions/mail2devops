@@ -59,4 +59,14 @@ export const officeMail = {
   },
 
   userEmail: () => (Office.context.mailbox.userProfile && Office.context.mailbox.userProfile.emailAddress) || '',
+
+  /** Outlook Classic (Windows) öffnet target="_blank" in einem eigenen Outlook-Webfenster statt im Standardbrowser. */
+  needsBrowserWindow() {
+    try {
+      return Office.context.diagnostics.platform === Office.PlatformType.PC
+        && !!(Office.context.ui && Office.context.ui.openBrowserWindow);
+    } catch { return false; }
+  },
+
+  openUrl: (url) => Office.context.ui.openBrowserWindow(url),
 };
