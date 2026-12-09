@@ -444,7 +444,9 @@ async function loadTypeFields() {
   const refs = [...fields.filter(isLocked).map((f) => f.ref), ...remembered, ...prev.keys()];
   for (const ref of new Set(refs)) {
     const f = fieldByRef(ref);
-    if (f) S.xfRows.push({ id: ++xfSeq, ref, value: prev.has(ref) ? prev.get(ref) : defaultFor(f), touched: prev.has(ref) });
+    if (!f) continue;
+    const keep = prev.has(ref) && (!f.allowedValues.length || f.allowedValues.map(String).includes(String(prev.get(ref))));
+    S.xfRows.push({ id: ++xfSeq, ref, value: keep ? prev.get(ref) : defaultFor(f), touched: keep });
   }
   renderExtraFields();
   updateSubmit();
@@ -517,6 +519,7 @@ function collectExtraFields() {
       if (f.required) return { error: `Pflichtfeld „${f.name}“ ausfüllen.` };
       continue;
     }
+    if (f.allowedValues.length && !f.allowedValues.map(String).includes(raw)) return { error: `Ungültiger Wert für „${f.name}“.` };
     let v = raw;
     if (f.type === 'integer') {
       if (!/^-?\d+$/.test(raw)) return { error: `„${f.name}“ muss eine ganze Zahl sein.` };
